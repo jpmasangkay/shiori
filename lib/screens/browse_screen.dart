@@ -242,14 +242,31 @@ class _BrowseScreenState extends State<BrowseScreen> with SingleTickerProviderSt
       if (!_selectedSourceFilter.contains('@')) {
         final ext = _extService.getExtensionByPkg(_selectedSourceFilter);
         if (ext != null && ext.subSources.isNotEmpty) {
+          final allSubsSameName = ext.subSources.every((s) {
+            final sName = (s['name'] ?? '').trim().toLowerCase();
+            final eName = ext.name.trim().toLowerCase();
+            return sName == eName ||
+                sName.isEmpty ||
+                DuplicateDetector.normalize(sName) == DuplicateDetector.normalize(eName);
+          });
+          if (allSubsSameName) {
+            final enSub = ext.subSources.where((s) => (s['lang'] ?? '').toUpperCase() == 'EN').firstOrNull;
+            if (enSub != null && (enSub['id'] ?? '').trim().isNotEmpty) {
+              return ['${ext.pkg}@${(enSub['id'] ?? '').trim()}'];
+            }
+            return [ext.pkg];
+          }
+          final seenNames = <String>{};
           final subs = <String>[];
           for (final sub in ext.subSources) {
             final subId = (sub['id'] ?? '').trim();
             final subName = (sub['name'] ?? '').trim();
-            if (subId.isNotEmpty) {
-              subs.add('${ext.pkg}@$subId');
-            } else if (subName.isNotEmpty) {
-              subs.add('${ext.pkg}@$subName');
+            if (seenNames.add(subName.toLowerCase())) {
+              if (subId.isNotEmpty) {
+                subs.add('${ext.pkg}@$subId');
+              } else if (subName.isNotEmpty) {
+                subs.add('${ext.pkg}@$subName');
+              }
             }
           }
           if (subs.isNotEmpty) return subs.toSet().toList();
@@ -299,7 +316,7 @@ class _BrowseScreenState extends State<BrowseScreen> with SingleTickerProviderSt
       _searchResults = {};
     });
 
-    _searchDebounce = Timer(const Duration(milliseconds: 350), () {
+    _searchDebounce = Timer(const Duration(milliseconds: 450), () {
       if (mounted) {
         _runGlobalSearch(q, bypassCache: false);
       }

@@ -138,7 +138,7 @@ open class Page @JvmOverloads constructor(
     val index: Int,
     val url: String = "",
     var imageUrl: String? = null,
-    val uri: Uri? = null
+    var uri: Uri? = null
 ) : eu.kanade.tachiyomi.network.ProgressListener {
     val number: Int get() = index + 1
     var text: String? = null
@@ -205,6 +205,10 @@ open class Filter<T>(val name: String, var state: T) {
 
 class FilterList @JvmOverloads constructor(val list: List<Filter<*>> = emptyList()) : List<Filter<*>> by list {
     constructor(vararg filters: Filter<*>) : this(filters.toList())
+
+    operator fun component1(): List<Filter<*>> = list
+
+    fun copy(list: List<Filter<*>> = this.list): FilterList = FilterList(list)
 
     override fun equals(other: Any?): Boolean {
         return other is FilterList && list == other.list

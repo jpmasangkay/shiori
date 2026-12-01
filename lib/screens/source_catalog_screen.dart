@@ -83,7 +83,9 @@ class _SourceCatalogScreenState extends State<SourceCatalogScreen> {
   Future<void> _initTypeAndFetch() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getString('catalog_type_${widget.sourceId}') ?? prefs.getString('default_catalog_type');
+      // Only restore per-source type preference so filtering one source (e.g. Manhwa)
+      // never silently hides Manga or Manhua when opening or searching another extension.
+      final saved = prefs.getString('catalog_type_${widget.sourceId}');
       if (saved != null && _types.any((t) => t.$1 == saved)) {
         if (mounted) _selectedType = saved;
       }
@@ -101,7 +103,6 @@ class _SourceCatalogScreenState extends State<SourceCatalogScreen> {
     });
     SharedPreferences.getInstance().then((p) {
       p.setString('catalog_type_${widget.sourceId}', typeKey);
-      p.setString('default_catalog_type', typeKey);
     });
     _fetch();
   }
@@ -151,7 +152,7 @@ class _SourceCatalogScreenState extends State<SourceCatalogScreen> {
       }
       _error = null;
     });
-    _debounce = Timer(const Duration(milliseconds: 260), () {
+    _debounce = Timer(const Duration(milliseconds: 450), () {
       if (!mounted) return;
       _fetch(isRefresh: _items.isNotEmpty);
     });
@@ -444,6 +445,11 @@ class _SourceCatalogScreenState extends State<SourceCatalogScreen> {
                       controller: _searchController,
                       autofocus: widget.autofocusSearch,
                       onChanged: _onSearchChanged,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) {
+                        _debounce?.cancel();
+                        _fetch(isRefresh: _items.isNotEmpty);
+                      },
                       style: AppText.body,
                       decoration: InputDecoration(
                         hintText: 'Search ${widget.sourceName}...',

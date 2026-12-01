@@ -175,10 +175,10 @@ class MangaCatalogService {
     final ext = ExtensionService.instance.getExtensionByPkg(pkg);
     final effectivePkg = ext != null ? '${ext.pkg}$selectorSuffix' : pkg;
 
+    final hasQuery = query != null && query.trim().isNotEmpty;
     dynamic bridgeError;
     if (ExtensionBridge.instance.isAndroidSupported) {
       try {
-        final hasQuery = query != null && query.trim().isNotEmpty;
         final results = hasQuery
             ? await ExtensionBridge.instance.searchManga(
                 pkg: effectivePkg,
@@ -198,9 +198,10 @@ class MangaCatalogService {
                       type: type,
                     ));
 
-        if (results.isNotEmpty) {
-          return results;
-        }
+        // When native extension execution succeeded without error, trust its results
+        // (including an empty list when the source genuinely has no matching titles)
+        // instead of falling back to generic web scraping that can return unrelated homepage items.
+        return results;
       } catch (e) {
         bridgeError = e;
         debugPrint(
@@ -209,7 +210,13 @@ class MangaCatalogService {
       }
     }
 
-    if (ext != null && ext.homeUrl.isNotEmpty) {
+    // Do not fall back to generic WordPress-guessing HTML search when an installed
+    // native Android extension failed on a keyword query (prevents unrelated homepage leaks).
+    final isInstalledOnAndroid = ExtensionBridge.instance.isAndroidSupported &&
+        ExtensionService.instance.deviceExtensionsMap.containsKey(
+          effectivePkg.split('@').first.trim().toLowerCase(),
+        );
+    if (ext != null && ext.homeUrl.isNotEmpty && !(hasQuery && isInstalledOnAndroid)) {
       try {
         final webResults = await webExtension.search(
           ext,
@@ -227,7 +234,7 @@ class MangaCatalogService {
     }
 
     if (bridgeError != null) {
-      if (query != null && query.trim().isNotEmpty) {
+      if (hasQuery) {
         return [];
       }
       throw bridgeError;

@@ -44,6 +44,13 @@
 -keep interface org.jsoup.** { *; }
 -keepclassmembers class org.jsoup.** { *; }
 
+# Keep Kotlin stdlib (required by dynamically loaded Tachiyomi/Keiyoushi extension APKs;
+# without this, R8 obfuscates/strips kotlin.* classes and breaks every Kotlin method signature!)
+-keep class kotlin.** { *; }
+-keep interface kotlin.** { *; }
+-keepclassmembers class kotlin.** { *; }
+-keepclassmembers interface kotlin.** { *; }
+
 # Keep Kotlinx Coroutines & Serialization (used by dynamically loaded Tachiyomi/Keiyoushi extensions)
 -keep class kotlinx.coroutines.** { *; }
 -keep interface kotlinx.coroutines.** { *; }
@@ -57,22 +64,34 @@
 -keep interface androidx.preference.** { *; }
 -keepclassmembers class androidx.preference.** { *; }
 
-# Keep Zstandard
+# Keep Brotli, Zstandard, QuickJS, and JSpecify (used by Keiyoushi 1.6 extensions)
+-keep class org.brotli.** { *; }
+-keepclassmembers class org.brotli.** { *; }
 -keep class com.squareup.zstd.** { *; }
 -keep interface com.squareup.zstd.** { *; }
 -keepclassmembers class com.squareup.zstd.** { *; }
+-keep class app.cash.quickjs.** { *; }
+-keep interface app.cash.quickjs.** { *; }
+-keepclassmembers class app.cash.quickjs.** { *; }
+-keep class org.jspecify.** { *; }
 
 # Preserve reflection attributes
 -keepattributes *Annotation*,EnclosingMethod,InnerClasses,Signature,SourceFile,LineNumberTable
 
 # Don't warn for unresolved references in third-party / optional Flutter Play Core deferred components
 -dontwarn com.google.android.play.core.**
+-dontwarn kotlin.**
 -dontwarn rx.**
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn org.jsoup.**
+-dontwarn org.brotli.**
+-dontwarn org.jspecify.**
+-dontwarn com.squareup.zstd.**
+-dontwarn app.cash.quickjs.**
 -dontwarn uy.kohesive.injekt.**
 -dontwarn kotlinx.serialization.**
+-dontwarn kotlinx.coroutines.**
 -dontwarn eu.kanade.tachiyomi.**
 -dontwarn com.example.manga_reader.**
 

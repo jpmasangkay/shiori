@@ -218,7 +218,7 @@ class LibraryRepository extends ChangeNotifier {
     // 6. Persisted Local Chapter Lists per Manga (SQLite-backed on device, SharedPreferences fallback in tests)
     _localChapters.clear();
     _chapterFetchedAt.clear();
-    final fetchedAtJson = prefs.getString('shiori_chapter_fetched_at_v1');
+    final fetchedAtJson = prefs.getString('shiori_chapter_fetched_at_v2');
     if (fetchedAtJson != null && fetchedAtJson.isNotEmpty) {
       try {
         final Map<String, dynamic> map = jsonDecode(fetchedAtJson);
@@ -228,7 +228,7 @@ class LibraryRepository extends ChangeNotifier {
           }
         });
       } catch (e) {
-        AppLogger.warn('Failed to parse shiori_chapter_fetched_at_v1', e);
+        AppLogger.warn('Failed to parse shiori_chapter_fetched_at_v2', e);
       }
     }
 
@@ -407,7 +407,7 @@ class LibraryRepository extends ChangeNotifier {
     try {
       final prefs = _cachedPrefs ?? await SharedPreferences.getInstance();
       await prefs.setString(
-        'shiori_chapter_fetched_at_v1',
+        'shiori_chapter_fetched_at_v2',
         jsonEncode(_chapterFetchedAt),
       );
     } catch (e) {
@@ -1187,6 +1187,7 @@ class LibraryRepository extends ChangeNotifier {
     await prefs.remove('shiori_categories_initialized');
     await prefs.remove('shiori_local_chapters_v1');
     await prefs.remove('shiori_chapter_fetched_at_v1');
+    await prefs.remove('shiori_chapter_fetched_at_v2');
     await prefs.remove('shiori_local_updates_v1');
     _userCategories.addAll(const [
       CategoryItem(id: 'reading', name: 'Reading', order: 0),

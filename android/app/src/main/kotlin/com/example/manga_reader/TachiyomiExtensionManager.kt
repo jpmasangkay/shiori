@@ -417,7 +417,8 @@ class TachiyomiExtensionManager(private val context: Context) {
             } else {
                 pkgInfo.versionCode.toLong()
             }
-            val libVersion = parseLibVersion(versionName)
+            val metaLib = meta?.get("tachiyomix.extensionLib")?.toString()?.trim()
+            val libVersion = if (!metaLib.isNullOrEmpty()) metaLib else parseLibVersion(versionName)
             val compatible = isLibVersionCompatible(libVersion)
             val lang = deriveLangFromPkg(pkgName)
             val nsfw = when (val raw = meta?.get(METADATA_NSFW)) {
@@ -829,10 +830,13 @@ class TachiyomiExtensionManager(private val context: Context) {
             if (!packageInfo?.packageName.isNullOrEmpty()) {
                 manifestPkg = packageInfo!!.packageName
             }
-            if (!packageInfo?.versionName.isNullOrEmpty()) {
+            val metaData = packageInfo?.applicationInfo?.metaData
+            val metaLib = metaData?.get("tachiyomix.extensionLib")?.toString()?.trim()
+            if (!metaLib.isNullOrEmpty()) {
+                detectedLibVersion = metaLib
+            } else if (!packageInfo?.versionName.isNullOrEmpty()) {
                 detectedLibVersion = parseLibVersion(packageInfo?.versionName)
             }
-            val metaData = packageInfo?.applicationInfo?.metaData
             rawClassField = metaData?.getString("tachiyomi.extension.class")
                 ?: metaData?.getString("tachiyomi.source.class")
                 ?: metaData?.getString("tachiyomi.extension.factory")
@@ -1595,12 +1599,10 @@ class TachiyomiExtensionManager(private val context: Context) {
 
         val hasTypeFilter = !type.isNullOrBlank() && !type.equals("all", ignoreCase = true)
         val sanitized = trimmed.replace(Regex("[:'\"’“”!?.,\\-_]"), " ").replace(Regex("\\s+"), " ").trim()
-        val compactSanitized = trimmed.replace(Regex("[:'\"’“”!?.,\\-_]"), "").replace(Regex("\\s+"), " ").trim()
-        val queryWithoutTypeWords = trimmed.replace(Regex("(?i)\\b(manhwa|manwha|manga|manhua|webtoon|comic|novel|scan|scans)\\b"), " ").replace(Regex("\\s+"), " ").trim()
-        val coreTitle = trimmed.substringBefore(':').substringBefore(" - ").substringBefore(" – ").trim()
 
         var mangasPage: MangasPage? = null
         var lastSearchError: Throwable? = null
+        var anyCallSucceeded = false
 
         suspend fun trySearch(q: String, filters: FilterList): MangasPage? {
             return try {
@@ -1611,6 +1613,7 @@ class TachiyomiExtensionManager(private val context: Context) {
                 } catch (e: AbstractMethodError) {
                     source.fetchSearchManga(page, q, filters).toBlocking().first()
                 }
+                anyCallSucceeded = true
                 if (res != null && res.mangas.isNotEmpty()) res else null
             } catch (e: Throwable) {
                 lastSearchError = e
@@ -1626,7 +1629,7 @@ class TachiyomiExtensionManager(private val context: Context) {
             return msg.contains("403") || msg.contains("429") || msg.contains("503") || msg.contains("cloudflare")
         }
 
-        // Tier 1: Try exact query with requested type filter (if specified) or clean FilterList()
+        // Tier 1: Try exact query with requested type filter (if specified)
         if (hasTypeFilter) {
             try {
                 val filters = getSafeFilterList(source)
@@ -1637,20 +1640,30 @@ class TachiyomiExtensionManager(private val context: Context) {
             }
         }
 
-        // Tier 2: Standard Tachiyomi empty FilterList() search
+        // Tier 2: Standard Mihon/Tachiyomi search using source's default FilterList
+        // (many extensions read default sort/order/display params from getFilterList() and fail or omit params on empty FilterList)
         if (mangasPage == null && !isRateLimitOrBlocked(lastSearchError)) {
-            mangasPage = trySearch(trimmed, FilterList())
+            val defaultFilters = getSafeFilterList(source)
+            mangasPage = trySearch(trimmed, defaultFilters)
+            // Fallback to empty FilterList only if calling with defaultFilters threw an error
+            if (mangasPage == null && !anyCallSucceeded && !isRateLimitOrBlocked(lastSearchError) && defaultFilters.isNotEmpty()) {
+                mangasPage = trySearch(trimmed, FilterList())
+            }
         }
 
-        // Tier 3 (Capped): Single punctuation-sanitized retry to handle colons/smart quotes
-        // without triggering 40–80 request storms across Global Search.
+        // Tier 3 (Capped): Single punctuation-sanitized retry to handle colons/hyphens/smart quotes
+        // (e.g. "Bungo -unreal-" -> "Bungo unreal") without triggering request storms.
         if (mangasPage == null &&
             !isRateLimitOrBlocked(lastSearchError) &&
             sanitized.isNotEmpty() &&
             sanitized != trimmed &&
             sanitized.length >= 2
         ) {
-            mangasPage = trySearch(sanitized, FilterList())
+            mangasPage = trySearch(sanitized, getSafeFilterList(source))
+        }
+
+        if (mangasPage == null && !anyCallSucceeded && lastSearchError != null) {
+            throw lastSearchError!!
         }
 
         val list = mangasPage?.mangas ?: emptyList()
@@ -1661,6 +1674,20 @@ class TachiyomiExtensionManager(private val context: Context) {
         enrichMissingThumbnails(pkg, source, list)
 
         list.map { sMangaToMap(it, source, pkg) }
+    }
+
+    private fun normalizeSourceRelativeUrl(url: String, source: CatalogueSource): String {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return "/"
+        if ((trimmed.startsWith("http://") || trimmed.startsWith("https://")) && source is HttpSource) {
+            val urlHost = trimmed.toHttpUrlOrNull()?.host
+            val baseHost = try { source.baseUrl.toHttpUrlOrNull()?.host } catch (_: Throwable) { null }
+            if (!urlHost.isNullOrEmpty() && !baseHost.isNullOrEmpty() && urlHost.equals(baseHost, ignoreCase = true)) {
+                val stripped = source.getUrlWithoutDomain(trimmed)
+                if (stripped.isNotEmpty()) return normalizeRelativeUrl(stripped)
+            }
+        }
+        return normalizeRelativeUrl(trimmed)
     }
 
     private fun normalizeRelativeUrl(url: String): String {
@@ -1695,10 +1722,12 @@ class TachiyomiExtensionManager(private val context: Context) {
             val source = getOrLoadSource(pkg, hintPath)
             val legacySlug = computeLegacySlugUrl(url)
             val useLegacyFirst = basePkg.contains("comick", ignoreCase = true) && !legacySlug.isNullOrEmpty()
-            val primaryUrl = if (useLegacyFirst) legacySlug!! else normalizeRelativeUrl(url)
+            val primaryUrl = if (useLegacyFirst) legacySlug!! else normalizeSourceRelativeUrl(url, source)
 
             val sManga = (mangaCache["$pkg:$url"]
                 ?: mangaCache["$basePkg:$url"]
+                ?: mangaCache["$pkg:$primaryUrl"]
+                ?: mangaCache["$basePkg:$primaryUrl"]
                 ?: (if (legacySlug != null) mangaCache["$pkg:$legacySlug"] ?: mangaCache["$basePkg:$legacySlug"] else null)
                 ?: SManga.create().apply {
                     this.url = primaryUrl
@@ -1707,13 +1736,13 @@ class TachiyomiExtensionManager(private val context: Context) {
                     if (useLegacyFirst && !legacySlug.isNullOrEmpty() && (this.url.startsWith("/comic/") || this.url.contains("http://") || this.url.contains("https://"))) {
                         this.url = legacySlug
                     } else if (!useLegacyFirst) {
-                        this.url = normalizeRelativeUrl(this.url)
+                        this.url = normalizeSourceRelativeUrl(this.url, source)
                     }
                 }
 
             suspend fun tryResolveDetails(targetManga: SManga): Pair<SManga?, Throwable?> {
                 if (!basePkg.contains("comick", ignoreCase = true)) {
-                    targetManga.url = normalizeRelativeUrl(targetManga.url)
+                    targetManga.url = normalizeSourceRelativeUrl(targetManga.url, source)
                 }
                 var resolved: SManga? = null
                 var err: Throwable? = null
@@ -1725,6 +1754,8 @@ class TachiyomiExtensionManager(private val context: Context) {
                         err = e
                         Log.w(TAG, "fetchViaMangaUpdate failed for details of ${targetManga.url} ($pkg): ${e.message}")
                     }
+                    // KeiSource only implements getMangaUpdate; do not fall through to HttpSource stub getMangaDetails
+                    return resolved to err
                 }
 
                 if (resolved == null) {
@@ -1804,10 +1835,12 @@ class TachiyomiExtensionManager(private val context: Context) {
             val source = getOrLoadSource(pkg, hintPath)
             val legacySlug = computeLegacySlugUrl(url)
             val useLegacyFirst = basePkg.contains("comick", ignoreCase = true) && !legacySlug.isNullOrEmpty()
-            val primaryUrl = if (useLegacyFirst) legacySlug!! else normalizeRelativeUrl(url)
+            val primaryUrl = if (useLegacyFirst) legacySlug!! else normalizeSourceRelativeUrl(url, source)
 
             val sManga = (mangaCache["$pkg:$url"]
                 ?: mangaCache["$basePkg:$url"]
+                ?: mangaCache["$pkg:$primaryUrl"]
+                ?: mangaCache["$basePkg:$primaryUrl"]
                 ?: (if (legacySlug != null) mangaCache["$pkg:$legacySlug"] ?: mangaCache["$basePkg:$legacySlug"] else null)
                 ?: SManga.create().apply {
                     this.url = primaryUrl
@@ -1816,13 +1849,13 @@ class TachiyomiExtensionManager(private val context: Context) {
                     if (useLegacyFirst && !legacySlug.isNullOrEmpty() && (this.url.startsWith("/comic/") || this.url.contains("http://") || this.url.contains("https://"))) {
                         this.url = legacySlug
                     } else if (!useLegacyFirst) {
-                        this.url = normalizeRelativeUrl(this.url)
+                        this.url = normalizeSourceRelativeUrl(this.url, source)
                     }
                 }
 
             suspend fun tryResolveChapters(targetManga: SManga): Pair<List<SChapter>?, Throwable?> {
                 if (!basePkg.contains("comick", ignoreCase = true)) {
-                    targetManga.url = normalizeRelativeUrl(targetManga.url)
+                    targetManga.url = normalizeSourceRelativeUrl(targetManga.url, source)
                 }
                 var resolved: List<SChapter>? = null
                 var err: Throwable? = null
@@ -1834,6 +1867,8 @@ class TachiyomiExtensionManager(private val context: Context) {
                         err = e
                         Log.w(TAG, "fetchViaMangaUpdate failed for chapters of ${targetManga.url} ($pkg): ${e.message}")
                     }
+                    // KeiSource only implements getMangaUpdate; do not fall through to HttpSource stub getChapterList
+                    return resolved to err
                 }
 
                 if (resolved == null) {

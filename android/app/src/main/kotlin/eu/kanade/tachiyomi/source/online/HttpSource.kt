@@ -28,6 +28,7 @@ import uy.kohesive.injekt.api.get
 
 abstract class HttpSource : CatalogueSource {
     abstract val baseUrl: String
+    open val homeUrl: String get() = baseUrl
     override val lang: String get() = ""
     override val supportsLatest: Boolean get() = false
 

@@ -587,13 +587,24 @@ class ExtensionBridge {
     if (chapterNum != null && chapterNum >= 0) {
       numStr = chapterNum % 1 == 0 ? chapterNum.toInt().toString() : chapterNum.toString();
     } else {
-      final match = RegExp(r'(?:chapter|ch\.?|ep\.?|episode)\s*(\d+(?:\.\d+)?)', caseSensitive: false).firstMatch(name);
+      final match = RegExp(
+        r'(?:chapter|ch\.?|ep\.?|episode|part|stage|round|act)\s*#?\s*(\d+(?:\.\d+)?)',
+        caseSensitive: false,
+      ).firstMatch(name);
       if (match != null) {
         numStr = match.group(1);
       } else {
-        final matchNum = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(name);
-        if (matchNum != null) {
-          numStr = matchNum.group(1);
+        final hashMatch = RegExp(r'#\s*(\d+(?:\.\d+)?)').firstMatch(name);
+        if (hashMatch != null) {
+          numStr = hashMatch.group(1);
+        } else {
+          final stripped = name
+              .replaceAll(RegExp(r'\b(?:vol(?:ume)?\.?|season|s)\s*\d+\b', caseSensitive: false), ' ')
+              .trim();
+          final matchNum = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(stripped.isNotEmpty ? stripped : name);
+          if (matchNum != null) {
+            numStr = matchNum.group(1);
+          }
         }
       }
     }

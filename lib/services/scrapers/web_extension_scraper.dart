@@ -74,6 +74,7 @@ class WebExtensionScraper {
           else
             '$base/?s=$q&post_type=wp-manga',
           if (page > 1) '$base/page/$page/?s=$q' else '$base/?s=$q',
+          '$base/search/data?limit=$limit&offset=${(page - 1) * limit}&text=$q&sort=Best%20Match&order=Descending&display_mode=Full%20Display',
           '$base/manga/?s=$q&page=$page',
           '$base/search?q=$q',
           '$base/search?query=$q',
@@ -86,6 +87,7 @@ class WebExtensionScraper {
           '$base/browse?search=$q',
           if (cleanQ != q && cleanQ.isNotEmpty) ...[
             '$base/?s=$cleanQ',
+            '$base/search/data?limit=$limit&offset=${(page - 1) * limit}&text=$cleanQ&sort=Best%20Match&order=Descending&display_mode=Full%20Display',
             '$base/search?q=$cleanQ',
             '$base/search?keyword=$cleanQ',
           ],
@@ -153,6 +155,7 @@ class WebExtensionScraper {
         'prev',
       };
 
+      final trimmedQuery = query?.trim() ?? '';
       for (final url in candidateUrls) {
         http.Response res;
         try {
@@ -164,6 +167,7 @@ class WebExtensionScraper {
               'Accept':
                   'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
               'Referer': referer,
+              if (url.contains('/search/data')) 'HX-Request': 'true',
             },
             timeout: const Duration(seconds: 10),
           );
@@ -389,15 +393,31 @@ class WebExtensionScraper {
         }
 
         if (items.isNotEmpty) {
+          var finalItems = items;
+          if (trimmedQuery.isNotEmpty) {
+            final scored = <({MangaItem item, int score})>[];
+            for (final item in items) {
+              final score = _searchRelevanceScore(trimmedQuery, item.title, item.id);
+              if (score > 0) {
+                scored.add((item: item, score: score));
+              }
+            }
+            // If none of the scraped cards match the query at all, this URL likely ignored
+            // the search parameter and returned an unrelated homepage — skip to next candidate!
+            if (scored.isEmpty) continue;
+            scored.sort((a, b) => b.score.compareTo(a.score));
+            finalItems = scored.map((e) => e.item).take(limit).toList();
+          }
+
           final missingIndices = <int>[
-            for (var i = 0; i < items.length; i++)
-              if (items[i].cover.isEmpty) i,
+            for (var i = 0; i < finalItems.length; i++)
+              if (finalItems[i].cover.isEmpty) i,
           ];
           if (missingIndices.isNotEmpty) {
             await Future.wait(
               missingIndices.take(6).map((idx) async {
                 try {
-                  final m = items[idx];
+                  final m = finalItems[idx];
                   final actual = m.id.split(':').sublist(2).join(':');
                   final detailed = await getManga(
                     effectivePkg,
@@ -405,7 +425,7 @@ class WebExtensionScraper {
                     ext: ext,
                   );
                   if (detailed.cover.isNotEmpty) {
-                    items[idx] = MangaItem(
+                    finalItems[idx] = MangaItem(
                       id: m.id,
                       title: m.title,
                       cover: detailed.cover,
@@ -417,13 +437,86 @@ class WebExtensionScraper {
               }),
             );
           }
-          return items;
+          return finalItems;
         }
       }
     } catch (e) {
       debugPrint('WebExtension search error for $effectivePkg: $e');
     }
     return [];
+  }
+
+  static const Set<String> _stopWords = {
+    'the',
+    'of',
+    'and',
+    'in',
+    'to',
+    'a',
+    'an',
+    'is',
+    'on',
+    'at',
+    'by',
+    'for',
+    'no',
+    'wa',
+    'ga',
+    'wo',
+    'ni',
+  };
+
+  static int _searchRelevanceScore(String query, String title, String idOrUrl) {
+    String norm(String s) => s
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    final normQuery = norm(query);
+    if (normQuery.isEmpty) return 1;
+
+    final normTitle = norm(title);
+    String decodedUrl = idOrUrl;
+    try {
+      decodedUrl = Uri.decodeComponent(idOrUrl);
+    } catch (_) {}
+    final normUrl = norm(decodedUrl.split('/').last);
+    final combined = '$normTitle $normUrl';
+
+    if (normTitle == normQuery) return 120;
+    if (normTitle.contains(normQuery)) return 100;
+    if (normUrl.contains(normQuery)) return 90;
+
+    final allTokens = normQuery.split(' ').where((t) => t.isNotEmpty).toList();
+    if (allTokens.isEmpty) return 0;
+
+    final significant = allTokens.where((t) => t.length >= 2 && !_stopWords.contains(t)).toList();
+    final tokens = significant.isNotEmpty ? significant : allTokens;
+
+    int matchedTitle = 0;
+    int matchedAny = 0;
+    bool hasDistinctiveMatch = false;
+    final allShort = tokens.every((t) => t.length < 3);
+
+    for (final token in tokens) {
+      if (normTitle.contains(token)) {
+        matchedTitle++;
+        matchedAny++;
+        if (allShort || token.length >= 3) hasDistinctiveMatch = true;
+      } else if (combined.contains(token)) {
+        matchedAny++;
+        if (allShort || token.length >= 3) hasDistinctiveMatch = true;
+      }
+    }
+
+    if (matchedAny == 0 || !hasDistinctiveMatch) return 0;
+    if (matchedAny == tokens.length) return 75 + matchedTitle * 5;
+
+    final minRequired = tokens.length <= 2 ? 1 : (tokens.length + 1) ~/ 2;
+    if (matchedAny < minRequired) return 0;
+
+    return 20 + matchedTitle * 15 + matchedAny * 10;
   }
 
   Future<MangaItem> getManga(
@@ -653,28 +746,60 @@ class WebExtensionScraper {
 
       if (res.statusCode == 200) {
         final directList = parseHtmlChapters(res.body);
-        if (directList.isNotEmpty) return directList;
 
-        // Try /full-chapter-list (WeebCentral and similar architectures)
-        final fullChapterListUrl =
-            '${targetUrl.endsWith('/') ? targetUrl : '$targetUrl/'}full-chapter-list';
-        try {
-          final fRes = await _getCached(
-            Uri.parse(fullChapterListUrl),
-            headers: {
-              'User-Agent':
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-              'Accept':
-                  'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-              'Referer': ?referer,
-            },
-            timeout: const Duration(seconds: 10),
-          );
-          if (fRes.statusCode == 200) {
-            final fList = parseHtmlChapters(fRes.body);
-            if (fList.isNotEmpty) return fList;
+        // Check for HTMX / deferred full chapter list endpoints (e.g. WeebCentral's
+        // "Show All Chapters" hx-get=".../series/<id>/full-chapter-list"), which hide
+        // middle chapters from the initial series page HTML.
+        String? fullChapterListUrl;
+        final hxFullMatch = RegExp(
+          r'''(?:hx-get|href)=["']([^"']*full-chapter-list[^"']*)["']''',
+          caseSensitive: false,
+        ).firstMatch(res.body);
+        if (hxFullMatch != null) {
+          final rawFull = hxFullMatch.group(1)!.trim();
+          if (rawFull.startsWith('http://') || rawFull.startsWith('https://')) {
+            fullChapterListUrl = rawFull;
+          } else if (origin.isNotEmpty) {
+            fullChapterListUrl = rawFull.startsWith('/')
+                ? '$origin$rawFull'
+                : '$origin/$rawFull';
           }
-        } catch (_) {}
+        } else if (directList.isEmpty ||
+            res.body.toLowerCase().contains('show all chapters')) {
+          if (targetUri != null &&
+              targetUri.pathSegments.length >= 2 &&
+              targetUri.pathSegments[0].toLowerCase() == 'series' &&
+              origin.isNotEmpty) {
+            fullChapterListUrl =
+                '$origin/series/${targetUri.pathSegments[1]}/full-chapter-list';
+          } else if (directList.isEmpty) {
+            fullChapterListUrl =
+                '${targetUrl.endsWith('/') ? targetUrl : '$targetUrl/'}full-chapter-list';
+          }
+        }
+
+        if (fullChapterListUrl != null && fullChapterListUrl.isNotEmpty) {
+          try {
+            final fRes = await _getCached(
+              Uri.parse(fullChapterListUrl),
+              headers: {
+                'User-Agent':
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+                'Accept':
+                    'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                'HX-Request': 'true',
+                'Referer': targetUrl,
+              },
+              timeout: const Duration(seconds: 10),
+            );
+            if (fRes.statusCode == 200) {
+              final fList = parseHtmlChapters(fRes.body);
+              if (fList.length > directList.length) return fList;
+            }
+          } catch (_) {}
+        }
+
+        if (directList.isNotEmpty) return directList;
 
         final ajaxUrl =
             '${targetUrl.endsWith('/') ? targetUrl : '$targetUrl/'}ajax/chapters/';

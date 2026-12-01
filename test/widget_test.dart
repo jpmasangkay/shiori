@@ -207,7 +207,7 @@ void main() {
     expect(find.text('In Library', skipOffstage: false), findsOneWidget);
   });
 
-  testWidgets('Categorized titles move out of Default tab while All tab always shows full library', (tester) async {
+  testWidgets('Categorized titles move out of All tab and All tab disappears when all books are categorized', (tester) async {
     tester.view.physicalSize = const Size(390 * 3, 844 * 3);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -238,28 +238,22 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Initially no custom categories are active, so both appear in All (2)
+    // Initially no books are in custom categories, so both appear in All (2)
     expect(find.text('All 2'), findsOneWidget);
     expect(find.text('Chainsaw Man'), findsOneWidget);
     expect(find.text('Solo Leveling'), findsOneWidget);
 
-    // Put mangaA into 'Reading' category: now All (2), Default (1), and Reading (1) appear
+    // Put mangaA into 'Reading' category: now All (1) holds only uncategorized mangaB and Reading (1) holds mangaA
     await ApiService.instance.toggleMangaCategory(mangaA.id, 'reading', manga: mangaA);
     await tester.pumpAndSettle();
 
-    expect(find.text('All 2'), findsOneWidget);
-    expect(find.text('Default 1'), findsOneWidget);
+    expect(find.text('All 1'), findsOneWidget);
     expect(find.text('Reading 1'), findsOneWidget);
+    expect(find.text('Default 1'), findsNothing);
 
-    // Default tab holds only uncategorized mangaB
+    // All tab holds only uncategorized mangaB
     expect(find.text('Solo Leveling'), findsOneWidget);
     expect(find.text('Chainsaw Man'), findsNothing);
-
-    // All tab shows the entire library (both titles)
-    await tester.tap(find.text('All 2'));
-    await tester.pumpAndSettle();
-    expect(find.text('Chainsaw Man'), findsOneWidget);
-    expect(find.text('Solo Leveling'), findsOneWidget);
 
     // Switch to Reading tab: only mangaA
     await tester.tap(find.text('Reading 1'));
@@ -267,21 +261,22 @@ void main() {
     expect(find.text('Chainsaw Man'), findsOneWidget);
     expect(find.text('Solo Leveling'), findsNothing);
 
-    // Put mangaB into 'Completed' category: empty Default (0) tab is hidden
+    // Put mangaB into 'Completed' category: every book is categorized, so All tab is removed completely
     await ApiService.instance.toggleMangaCategory(mangaB.id, 'completed', manga: mangaB);
     await tester.pumpAndSettle();
 
+    expect(find.text('All 0'), findsNothing);
+    expect(find.text('All 2'), findsNothing);
     expect(find.text('Default 0'), findsNothing);
-    expect(find.text('All 2'), findsOneWidget);
     expect(find.text('Reading 1'), findsOneWidget);
     expect(find.text('Completed 1'), findsOneWidget);
 
-    // Remove mangaA from 'Reading': Default (1) reappears with mangaA
+    // Remove mangaA from 'Reading': All (1) reappears with uncategorized mangaA
     await ApiService.instance.toggleMangaCategory(mangaA.id, 'reading');
     await tester.pumpAndSettle();
 
-    expect(find.text('Default 1'), findsOneWidget);
-    await tester.tap(find.text('Default 1'));
+    expect(find.text('All 1'), findsOneWidget);
+    await tester.tap(find.text('All 1'));
     await tester.pumpAndSettle();
     expect(find.text('Chainsaw Man'), findsOneWidget);
     expect(find.text('Solo Leveling'), findsNothing);

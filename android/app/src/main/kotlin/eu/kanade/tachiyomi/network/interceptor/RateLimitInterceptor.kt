@@ -55,25 +55,15 @@ open class UserAgentInterceptor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
         val currentUa = original.header("User-Agent")
-        val reqBuilder = original.newBuilder()
 
         if (currentUa.isNullOrBlank() || currentUa.contains("okhttp", ignoreCase = true)) {
-            reqBuilder.header("User-Agent", defaultUserAgent)
-        }
-        if (original.header("Referer").isNullOrBlank()) {
-            reqBuilder.header("Referer", "${original.url.scheme}://${original.url.host}/")
-        }
-        if (original.header("Accept-Language").isNullOrBlank()) {
-            reqBuilder.header("Accept-Language", "en-US,en;q=0.9")
-        }
-        if (original.header("sec-ch-ua-mobile").isNullOrBlank()) {
-            reqBuilder.header("sec-ch-ua-mobile", "?1")
-        }
-        if (original.header("sec-ch-ua-platform").isNullOrBlank()) {
-            reqBuilder.header("sec-ch-ua-platform", "\"Android\"")
+            val req = original.newBuilder()
+                .header("User-Agent", defaultUserAgent)
+                .build()
+            return chain.proceed(req)
         }
 
-        return chain.proceed(reqBuilder.build())
+        return chain.proceed(original)
     }
 }
 

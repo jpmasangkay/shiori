@@ -48,8 +48,13 @@ class WeebScraper {
     final offset = (page - 1) * limit;
     final String url;
     if (query != null && query.trim().isNotEmpty) {
+      final sanitizedQuery = query
+          .replaceAll(RegExp(r'[!#:(),-]'), ' ')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      final effectiveQuery = sanitizedQuery.isNotEmpty ? sanitizedQuery : query.trim();
       url =
-          'https://weebcentral.com/search/data?limit=$limit&offset=$offset&text=${Uri.encodeComponent(query.trim())}&sort=Best%20Match&order=Descending&display_mode=Full%20Display$typeParam';
+          'https://weebcentral.com/search/data?limit=$limit&offset=$offset&text=${Uri.encodeComponent(effectiveQuery)}&sort=Best%20Match&order=Descending&display_mode=Full%20Display$typeParam';
     } else {
       final sort = order == 'latest' ? 'Updated%20At' : 'Popularity';
       url =

@@ -1345,18 +1345,15 @@ class _LibraryScreenState extends State<LibraryScreen>
         }
 
         // Categories appear when they have items (or when showEmptyCategories is toggled on).
-        // Label uncategorized items clearly as 'Default', and prepend a true 'All' tab
-        // whenever custom categories are active so users can always see their entire library.
+        // Hide the uncategorized 'All' tab completely once every book belongs to a category.
         final visibleTabCategories = <(String?, String)>[];
         final activeCustomCats = [
           for (final c in userCats)
             if ((categoryCounts[c.id] ?? 0) > 0 || s.showEmptyCategories) c,
         ];
-        if (activeCustomCats.isNotEmpty) {
-          visibleTabCategories.add(('__all__', 'All'));
-        }
-        if (uncategorizedCount > 0 || s.showEmptyCategories) {
-          visibleTabCategories.add((null, activeCustomCats.isNotEmpty ? 'Default' : 'All'));
+        if (uncategorizedCount > 0 ||
+            (activeCustomCats.isEmpty && s.showEmptyCategories)) {
+          visibleTabCategories.add((null, 'All'));
         }
         for (final c in activeCustomCats) {
           visibleTabCategories.add((c.id, c.name));
